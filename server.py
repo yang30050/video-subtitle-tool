@@ -5,7 +5,9 @@
   2. 接收影片與時間軸，呼叫 FFmpeg 剪接片段、燒上字幕，輸出到「輸出」資料夾
 """
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -22,6 +24,19 @@ FONTS = os.path.join(ROOT, "fonts")
 os.makedirs(WORK, exist_ok=True)
 os.makedirs(OUT, exist_ok=True)
 
+# 安全性：只接受來自本機網址的請求，防止其他網站透過瀏覽器操作這個伺服器（含 DNS rebinding）
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+ALLOWED_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
+
+
+def clean_work_dir():
+    """啟動時清掉上次留下的暫存影片，避免佔空間或留下私人影片"""
+    for name in os.listdir(WORK):
+        try:
+            os.remove(os.path.join(WORK, name))
+        except OSError:
+            pass
+
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
@@ -29,6 +44,21 @@ class Handler(SimpleHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+    def _allowed(self, write):
+        """Host 一定要是本機；會改變東西的請求（POST、開資料夾）還要確認來源網頁也是本機"""
+        if self.headers.get("Host", "") not in ALLOWED_HOSTS:
+            return False
+        if write:
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in ALLOWED_ORIGINS:
+                return False
+            if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
+                return False
+        return True
+
+    def _forbidden(self):
+        self._json(403, {"error": "不允許的請求來源"})
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -44,6 +74,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if not self._allowed(write=url.path == "/open-output"):
+            return self._forbidden()
         if url.path == "/download":
             name = os.path.basename(unquote(parse_qs(url.query).get("f", [""])[0]))
             path = os.path.join(OUT, name)
@@ -86,12 +118,19 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
-        length = int(self.headers.get("Content-Length", 0))
+        if not self._allowed(write=True):
+            return self._forbidden()
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return self._json(400, {"error": "錯誤的請求"})
 
         if url.path == "/upload":
-            # 影片以原始位元組上傳，回傳一個 id
-            ext = os.path.splitext(unquote(parse_qs(url.query).get("name", ["v.mp4"])[0]))[1] or ".mp4"
-            vid = uuid.uuid4().hex + ext.lower()
+            # 影片以原始位元組上傳，回傳一個 id；副檔名只允許英數字，檔名由程式產生
+            ext = os.path.splitext(unquote(parse_qs(url.query).get("name", ["v.mp4"])[0]))[1].lower()
+            if not re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
+                ext = ".mp4"
+            vid = uuid.uuid4().hex + ext
             with open(os.path.join(WORK, vid), "wb") as f:
                 remaining = length
                 while remaining > 0:
@@ -103,51 +142,16 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"id": vid})
 
         if url.path == "/export":
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            if length > 50 * 1024 * 1024:
+                return self._json(413, {"error": "資料太大"})
             try:
+                data = json.loads(self.rfile.read(length).decode("utf-8"))
                 job = start_export(data)
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
+            except (KeyError, IndexError, TypeError, AttributeError):
+                return self._json(400, {"error": "匯出資料格式錯誤"})
             return self._json(200, {"job": job})
-
-        if url.path == "/burn":
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
-            vid = os.path.basename(data["id"])
-            src = os.path.join(WORK, vid)
-            if not os.path.isfile(src):
-                return self._json(400, {"error": "影片不存在，請重新上傳"})
-            # 介面送來 ASS 字幕（含字體大小與位置）；也接受舊的 SRT
-            if data.get("ass"):
-                sub_name, sub_text = vid + ".ass", data["ass"]
-            else:
-                sub_name, sub_text = vid + ".srt", data["srt"]
-            with open(os.path.join(WORK, sub_name), "w", encoding="utf-8") as f:
-                f.write(sub_text)
-            base = os.path.splitext(os.path.basename(data.get("name", "影片")))[0]
-            out_name = f"{base}_字幕.mp4"
-            n = 1
-            while os.path.exists(os.path.join(OUT, out_name)):
-                n += 1
-                out_name = f"{base}_字幕({n}).mp4"
-            if sub_name.endswith(".ass"):
-                # fontsdir 讓 FFmpeg 也能用 fonts 資料夾裡下載的字體
-                vf = f"subtitles={sub_name}:fontsdir=../fonts"
-            else:
-                style = "FontName=Microsoft JhengHei,FontSize=22,Outline=2,Shadow=0,MarginV=24"
-                vf = f"subtitles={sub_name}:charenc=UTF-8:force_style='{style}'"
-            cmd = [
-                "ffmpeg", "-y", "-i", vid,
-                "-vf", vf,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                "-c:a", "copy",
-                os.path.join(OUT, out_name),
-            ]
-            # 在暫存資料夾裡執行，避免 Windows 路徑在 subtitles 濾鏡中出錯
-            p = subprocess.run(cmd, cwd=WORK, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace")
-            if p.returncode != 0:
-                return self._json(500, {"error": p.stderr[-1500:]})
-            return self._json(200, {"file": out_name})
 
         return self._json(404, {"error": "not found"})
 
@@ -160,18 +164,24 @@ def start_export(data):
     """data = {sources:[{id, hasAudio}], clips:[{s, in, out}], ass, width, height, crf, name}"""
     sources = data["sources"]
     clips = data["clips"]
-    if not clips:
+    if not clips or not sources or len(clips) > 2000:
         raise ValueError("時間軸上沒有影片")
-    for s in sources:
-        if not os.path.isfile(os.path.join(WORK, os.path.basename(s["id"]))):
+    for s in sources:  # 只能用剛剛上傳、由程式命名的檔案
+        if not re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{1,5}", str(s["id"])) or not os.path.isfile(os.path.join(WORK, s["id"])):
             raise ValueError("影片不存在，請重新匯出")
     W, H = int(data["width"]) // 2 * 2, int(data["height"]) // 2 * 2
-    crf = int(data.get("crf", 20))
+    if not (16 <= W <= 7680 and 16 <= H <= 7680):
+        raise ValueError("解析度不正確")
+    crf = min(51, max(0, int(data.get("crf", 20))))
+    for c in clips:
+        a, b, si = float(c["in"]), float(c["out"]), int(c["s"])
+        if not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b and 0 <= si < len(sources)):
+            raise ValueError("片段時間不正確")
     tag = uuid.uuid4().hex[:8]
 
     inputs, filters, pads = [], [], []
     for s in sources:
-        inputs += ["-i", os.path.basename(s["id"])]
+        inputs += ["-i", s["id"]]
     n_in = len(sources)
     total = 0.0
     for k, c in enumerate(clips):
@@ -202,7 +212,9 @@ def start_export(data):
     with open(os.path.join(WORK, script), "w", encoding="utf-8") as f:
         f.write(";\n".join(filters))
 
-    base = os.path.splitext(os.path.basename(data.get("name") or "影片"))[0]
+    # 輸出檔名：去掉 Windows 不允許的字元，限制長度
+    base = os.path.splitext(os.path.basename(str(data.get("name") or "影片")))[0]
+    base = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", base).strip(" .")[:80] or "影片"
     out_name = f"{base}_剪輯.mp4"
     n = 1
     while os.path.exists(os.path.join(OUT, out_name)):
@@ -213,6 +225,9 @@ def start_export(data):
            "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", os.path.join(OUT, out_name)]
 
     job_id = tag
+    if len(JOBS) > 50:  # 只保留最近的匯出紀錄
+        for k in [k for k, j in JOBS.items() if j["done"]][:25]:
+            JOBS.pop(k, None)
     job = JOBS[job_id] = {"progress": 0.0, "done": False, "file": None, "error": None}
 
     def run():
@@ -252,6 +267,7 @@ def main():
         print("程式已經在執行中，直接開啟網頁。")
         webbrowser.open(url)
         return
+    clean_work_dir()
     print(f"影片字幕小程式已啟動：{url}")
     print("關閉這個視窗即可結束程式。")
     if "--no-browser" not in sys.argv and not os.environ.get("SUBTITLE_NO_BROWSER"):

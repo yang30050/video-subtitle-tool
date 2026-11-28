@@ -1,5 +1,5 @@
 // 語音辨識背景工作：用 Whisper 模型在瀏覽器裡辨識（完全在本機執行）
-import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
 
 const SR = 16000;
 const WIN = 30; // 每段 30 秒

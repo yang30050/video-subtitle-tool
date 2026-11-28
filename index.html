@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <title>影片字幕小程式</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
+<!-- 外部程式庫固定版本並檢查雜湊值，避免被竄改 -->
+<script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js" integrity="sha384-lSi9aFkjJFq3Fe5HZNORU+TFYbMDZh6m2KHdolOWxKNew8tzqMIjj3X1e6D9htV4" crossorigin="anonymous"></script>
 <style>
   :root {
     --bg:#111113; --panel:#1b1b1f; --panel2:#24242a; --line:#2e2e35; --text:#e6e6ea; --muted:#8d8d98;
@@ -421,7 +422,7 @@ let inlineAsr = null, inlineKey = "";
 async function runInline({ audio, model, language }, post) {
   try {
     post({ type: "status", text: "載入模型中（第一次使用需要下載）…" });
-    const tf = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3");
+    const tf = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1");
     try { if (!self.caches) throw 0; await caches.keys(); } catch { tf.env.useBrowserCache = false; }
     if (!inlineAsr || inlineKey !== model) {
       const files = {};
