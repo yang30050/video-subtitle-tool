@@ -1,4 +1,4 @@
-"""影片字幕小程式 - 本機伺服器（只用 Python 內建模組）
+"""免費影片字幕識別工具 - 本機伺服器（只用 Python 內建模組）
 
 負責：
   1. 提供網頁介面 (index.html / worker.js)
@@ -268,7 +268,7 @@ def main():
         webbrowser.open(url)
         return
     clean_work_dir()
-    print(f"影片字幕小程式已啟動：{url}")
+    print(f"免費影片字幕識別工具已啟動：{url}")
     print("關閉這個視窗即可結束程式。")
     if "--no-browser" not in sys.argv and not os.environ.get("SUBTITLE_NO_BROWSER"):
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

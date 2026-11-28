@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>影片字幕小程式</title>
+<title>免費影片字幕識別工具</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部程式庫固定版本並檢查雜湊值，避免被竄改 -->
 <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js" integrity="sha384-lSi9aFkjJFq3Fe5HZNORU+TFYbMDZh6m2KHdolOWxKNew8tzqMIjj3X1e6D9htV4" crossorigin="anonymous"></script>
@@ -170,14 +170,14 @@
 </head>
 <body>
 <div id="top">
-  <span class="name">🎬 影片字幕小程式</span>
+  <span class="name">🎬 免費影片字幕識別工具</span>
   <span class="proj" id="proj">尚未匯入影片</span>
   <button id="importBtn">＋ 匯入影片</button>
   <button class="primary" id="exportBtn" disabled>匯出</button>
   <input type="file" id="file" accept="video/*,audio/*,.srt" multiple hidden>
 </div>
 <div id="fileBanner">
-  <span>⚠ 你是直接打開 index.html：可以剪輯和識別，但無法匯出影片，下載的字體也無法顯示。請雙擊「啟動字幕小程式.bat」開啟。</span>
+  <span>⚠ 你是直接打開 index.html：可以剪輯和識別，但無法匯出影片，下載的字體也無法顯示。請雙擊「啟動免費影片字幕識別工具.bat」開啟。</span>
   <button onclick="this.parentNode.style.display='none'" style="background:none;border:none;color:#ffd9b0;padding:0 4px">✕</button>
 </div>
 
@@ -1561,7 +1561,7 @@ async function importSrtFile(f) {
 
 // ---------- 匯出 ----------
 $("exportBtn").onclick = () => {
-  if (fromFile) return toast("匯出需要用「啟動字幕小程式.bat」開啟");
+  if (fromFile) return toast("匯出需要用「啟動免費影片字幕識別工具.bat」開啟");
   if (playing) pause();
   $("expProgress").style.display = "none"; $("expOpen").style.display = "none";
   $("expGo").disabled = false; $("expGo").style.display = "";
